@@ -1,0 +1,5 @@
+{
+  "python.defaultInterpreterPath": "${workspaceFolder}/.tools/python/python.exe",
+  "files.exclude": {"**/__pycache__": true},
+  "search.exclude": {".tools": true, "data": true}
+}

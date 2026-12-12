@@ -1,0 +1,12 @@
+.tools/
+.venv/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+data/source/*
+data/raw/*
+data/warehouse/*
+!data/**/.gitkeep
+*.tmp
