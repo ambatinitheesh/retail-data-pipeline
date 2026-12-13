@@ -1,0 +1,9 @@
+name: retail-data-pipeline
+services:
+  pipeline:
+    build: .
+    volumes:
+      - ./data/source:/app/data/source
+      - ./docker-output/raw:/app/data/raw
+      - ./docker-output/warehouse:/app/data/warehouse
+      - ./logs:/app/logs

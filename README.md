@@ -4,7 +4,28 @@ Our first milestone: acquire real retail records, preserve a raw CSV, load a loc
 SQL database, and inspect its quality. This stage needs no paid services, Docker,
 or third-party Python packages. It is designed for a Windows laptop with 8 GB RAM.
 
-## Run in VS Code
+## Run with Docker Desktop
+
+Start Docker Desktop in Linux container mode. From the project root in VS Code, run
+
+```powershell
+docker compose run --rm --build pipeline
+```
+
+The Dockerfile packages Python 3.12, the scripts and SQL. Compose starts a
+container that runs the same three steps as the local command. The first build
+downloads Python. Subsequent builds can reuse cached layers.
+
+Compose shares the source ZIP in `data/source/` and run logs in `logs/` with
+Windows. It maps the container's `/app/data/raw` and `/app/data/warehouse` to
+`docker-output/raw/` and `docker-output/warehouse/` on Windows. This keeps the
+original local database separate. The `--rm` flag removes the finished container.
+The files in those mounted folders survive, including `docker-output/warehouse/retail.sqlite`.
+
+For a rerun with unchanged code, use `docker compose run --rm pipeline`.
+After editing scripts or SQL, include `--build` again. Run one job at a time.
+
+## Run directly in VS Code
 
 Open this folder in VS Code and use Terminal > New Terminal (PowerShell).
 This workspace has a project-local Python 3.12.10 runtime under `.tools/python`.

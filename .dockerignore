@@ -1,0 +1,7 @@
+**
+!scripts/
+!scripts/*.py
+!sql/
+!sql/*.sql
+**/__pycache__/
+**/*.pyc

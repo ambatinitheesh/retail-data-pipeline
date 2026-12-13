@@ -1,6 +1,7 @@
 .tools/
 .venv/
 logs/
+docker-output/
 __pycache__/
 *.py[cod]
 .env
