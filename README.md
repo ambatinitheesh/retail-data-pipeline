@@ -22,6 +22,9 @@ The downloaded runtime and all data stay out of Git.
 # Execute the queries in sql/01_explore.sql.
 & .\.tools\python\python.exe scripts\explore.py
 
+# Transform, check row routing and sales totals, and commit only on success.
+& .\.tools\python\python.exe scripts\transform.py
+
 # Run tests without downloading data.
 & .\.tools\python\python.exe -m unittest discover -s tests -v
 ```
@@ -40,6 +43,8 @@ On another computer with Python 3.12+ installed, replace
 | `scripts/prepare_data.py` | Download and workbook-to-CSV extraction |
 | `scripts/load_raw.py` | Transactional full-refresh ingestion |
 | `sql/01_explore.sql` | Initial queries and your SQL exercises |
+| `sql/02_transform.sql` | Validation rules, accepted/rejected rows, and daily sales |
+| `scripts/transform.py` | Executes transformations and automatic checks in one transaction |
 | `docs/data_dictionary.md` | Fields, provenance, and sampling limitations |
 | `docs/learning_path.md` | Stages, system-design questions, and future AWS work |
 | `.github/workflows/ci.yml` | Tests on GitHub pushes and pull requests |
@@ -55,6 +60,22 @@ On another computer with Python 3.12+ installed, replace
 The first selection excludes cancellation invoices, but still retains adjustments,
 zero prices, missing values, and other source issues. Do not call the raw sum of
 quantity times price "net revenue". Define business rules before creating sales tables.
+
+## Automatic transformation checks
+
+Run Python locally in the VS Code terminal; no notebook or web server is required.
+The transformation runner checks counts, verifies that each raw `SourceRow` occurs
+exactly once across accepted and rejected rows, and reconciles daily sales against
+accepted lines. Any SQL error or failed check rolls back the transformation, preserving
+previous output tables. On the first run, failure leaves no new output tables.
+Rejected source records are expected and do not themselves fail the pipeline.
+
+The SQL file intentionally starts a transaction without committing it. Always execute
+it through `transform.py`, which checks results before committing. Its final SELECT
+statements are inspection queries; `executescript` does not print their result sets.
+The runner prints its own PASS messages and counts. Raw ingestion and transformation
+are separate transactions; after reloading raw data, rerun transformations to refresh
+the derived tables. This is a manual command with automatic validation, not a schedule.
 
 ## Git and daily work
 
