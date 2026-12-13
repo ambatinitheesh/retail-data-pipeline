@@ -12,6 +12,30 @@ It is a bootstrap runtime, not a full development installation or a virtual envi
 Before adding external packages, install a full Python distribution and create `.venv`.
 The downloaded runtime and all data stay out of Git.
 
+Run the whole pipeline with one command:
+
+```powershell
+& .\.tools\python\python.exe scripts\run_pipeline.py
+```
+
+It prepares the 10,000-invoice CSV, loads raw data, then transforms and validates it.
+Each step starts only after the previous step succeeds. The terminal shows step status,
+duration, and output; the same output is saved to a unique file in `logs/` (ignored by
+Git). Log filenames use UTC timestamps. Child-script output appears when that step
+finishes, so extraction may be quiet for a while. The source ZIP is reused if present;
+CSV extraction and database transformations run again on each invocation.
+
+If a step fails, later steps do not start and the command exits with code 1. In
+PowerShell, inspect `$LASTEXITCODE` immediately afterward (0 means success).
+Read the log, fix the cause, then rerun the command. No automatic retries or schedule
+are configured yet. Run only one pipeline instance at a time.
+
+Each database stage has its own transaction; this is not one transaction across the
+whole pipeline. If loading succeeds but transformation fails, raw data is new while
+the previous derived tables remain. Treat the run as failed until a rerun succeeds.
+
+You can also run individual stages for learning and troubleshooting:
+
 ```powershell
 # Reproduce the source-to-CSV extraction (uses the cached download when present).
 & .\.tools\python\python.exe scripts\prepare_data.py
@@ -42,6 +66,7 @@ On another computer with Python 3.12+ installed, replace
 | `data/warehouse/retail.sqlite` | Local database containing `raw_orders` |
 | `scripts/prepare_data.py` | Download and workbook-to-CSV extraction |
 | `scripts/load_raw.py` | Transactional full-refresh ingestion |
+| `scripts/run_pipeline.py` | Runs stages sequentially, stops on failure, and records timings/logs |
 | `sql/01_explore.sql` | Initial queries and your SQL exercises |
 | `sql/02_transform.sql` | Validation rules, accepted/rejected rows, and daily sales |
 | `scripts/transform.py` | Executes transformations and automatic checks in one transaction |
