@@ -9,10 +9,9 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parents[1]
 STEPS = (
     ("Prepare CSV", "prepare_data.py"),
-    ("Load raw data", "load_raw.py"),
-    ("Transform and validate", "transform.py"),
+    ("Load raw data into PostgreSQL", "load_postgres.py"),
+    ("Transform and validate PostgreSQL", "transform_postgres.py"),
 )
-
 
 def run_pipeline(project_root=ROOT):
     log_directory = project_root / "logs"
@@ -61,7 +60,7 @@ def run_pipeline(project_root=ROOT):
             report(f"PASS: {name} ({elapsed:.2f}s)")
 
         report(f"\nSUCCESS: all {len(STEPS)} steps passed in {perf_counter() - started:.2f}s.")
-        report("Updated database: data/warehouse/retail.sqlite")
+        report("Updated PostgreSQL database configured by PGDATABASE.")
     return 0
 
 

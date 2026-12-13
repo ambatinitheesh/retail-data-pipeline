@@ -5,3 +5,4 @@
 !sql/*.sql
 **/__pycache__/
 **/*.pyc
+!requirements.txt
