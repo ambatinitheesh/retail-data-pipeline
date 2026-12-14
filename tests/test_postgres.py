@@ -7,6 +7,7 @@ from unittest.mock import patch
 from uuid import uuid4
 from decimal import Decimal
 from test_pipeline import ROOT, module
+from datetime import date
 
 
 @unittest.skipUnless(
@@ -23,6 +24,7 @@ class PostgresTests(unittest.TestCase):
         self.loader = module("load_postgres")
         self.transformer = module("transform_postgres")
         self.analytics = module("customer_analytics")
+        self.training = module("customer_training")
         self.real_connect = psycopg.connect
 
         self.schema = "test_" + uuid4().hex
@@ -338,6 +340,149 @@ class PostgresTests(unittest.TestCase):
                     before,
                 )
 
+    def prepare_training_fixture(self):
+        rows = [
+            # Two lines from one historical invoice for customer 42.
+            [10, "300", "A", "Gift", "2",
+             "2011-04-30 10:00:00", "2.00", "42", "UK"],
+
+            [11, "300", "B", "Gift", "1",
+             "2011-04-30 10:00:00", "3.00", "42", "UK"],
+
+            # On the snapshot date: label only, never a feature.
+            [12, "301", "C", "Gift", "1",
+             "2011-05-01 10:00:00", "100.00", "42", "UK"],
+
+            # Customer 77 has a historical purchase.
+            [13, "302", "D", "Gift", "1",
+             "2011-04-20 10:00:00", "5.00", "77", "UK"],
+
+            # Exactly at the exclusive end: NOT a positive label.
+            [14, "303", "E", "Gift", "1",
+             "2011-05-31 10:00:00", "8.00", "77", "UK"],
+
+            # Customer 88 has a historical purchase.
+            [15, "304", "F", "Gift", "1",
+             "2011-04-25 10:00:00", "6.00", "88", "UK"],
+
+            # Last included day: a positive label.
+            [16, "305", "G", "Gift", "1",
+             "2011-05-30 10:00:00", "9.00", "88", "UK"],
+
+            # Future-only customer: excluded from training.
+            [17, "306", "H", "Gift", "1",
+             "2011-05-10 10:00:00", "7.00", "99", "UK"],
+
+            # Unidentified historical customer: excluded.
+            [18, "307", "I", "Gift", "1",
+             "2011-04-29 10:00:00", "4.00", "", "UK"],
+        ]
+
+        self.write_csv(rows)
+        self.load()
+        self.transform()
+
+    def build_customer_training(self, snapshot_date=date(2011, 5, 1)):
+        with patch.object(
+            self.psycopg,
+            "connect",
+            side_effect=self.connect_to_test_schema,
+        ):
+            self.training.main(snapshot_date)
+
+    def training_snapshot(self):
+        return self.query("""
+            SELECT *
+            FROM customer_training
+            ORDER BY snapshot_date, customer_id
+        """)
+
+    def test_training_boundaries_features_and_rerun(self):
+        self.prepare_training_fixture()
+        previous = None
+
+        for _ in range(2):
+            self.build_customer_training()
+
+            actual = self.query("""
+                SELECT
+                    customer_id,
+                    snapshot_date::TEXT,
+                    order_count,
+                    total_spend_pence,
+                    recency_days,
+                    observed_customer_age_days,
+                    purchased_next_30_days
+                FROM customer_training
+                ORDER BY customer_id
+            """)
+
+            self.assertEqual(
+                actual,
+                [
+                    ("42", "2011-05-01", 1, 700, 1, 1, 1),
+                    ("77", "2011-05-01", 1, 500, 11, 11, 0),
+                    ("88", "2011-05-01", 1, 600, 6, 6, 1),
+                ],
+            )
+
+            current = self.training_snapshot()
+            if previous is not None:
+                self.assertEqual(current, previous)
+            previous = current
+
+    def test_training_rejects_incomplete_future_window(self):
+        self.prepare_training_fixture()
+        self.build_customer_training()
+        before = self.training_snapshot()
+
+        # June 1 needs observations through June 30.
+        # This fixture ends on May 31.
+        with self.assertRaisesRegex(
+            ValueError, "Insufficient future coverage"
+        ):
+            self.build_customer_training(date(2011, 6, 1))
+
+        self.assertEqual(self.training_snapshot(), before)
+
+    def test_training_validation_failure_rolls_back(self):
+        self.prepare_training_fixture()
+        self.build_customer_training()
+
+        before = self.training_snapshot()
+        real_validate = self.training.validate
+
+        cases = [
+            "DELETE FROM customer_training WHERE customer_id = '77'",
+            """
+            UPDATE customer_training
+            SET total_spend_pence = total_spend_pence + 1
+            WHERE customer_id = '42'
+            """,
+            """
+            UPDATE customer_training
+            SET purchased_next_30_days = 0
+            WHERE customer_id = '42'
+            """,
+        ]
+
+        for statement in cases:
+            with self.subTest(statement=statement):
+                def corrupt_then_validate(cursor, snapshot_date):
+                    cursor.execute(statement)
+                    return real_validate(cursor, snapshot_date)
+
+                with patch.object(
+                    self.training,
+                    "validate",
+                    side_effect=corrupt_then_validate,
+                ):
+                    with self.assertRaisesRegex(
+                        ValueError, "Training validation failed"
+                    ):
+                        self.build_customer_training()
+
+                self.assertEqual(self.training_snapshot(), before)
 
 if __name__ == "__main__":
     unittest.main()

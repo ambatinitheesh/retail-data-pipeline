@@ -7,6 +7,7 @@ services:
       - ./docker-output/raw:/app/data/raw
       - ./docker-output/warehouse:/app/data/warehouse
       - ./logs:/app/logs
+      - ./artifacts:/app/artifacts
     environment:
       PGHOST: postgres
       PGPORT: "5432"

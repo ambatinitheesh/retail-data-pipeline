@@ -1,4 +1,5 @@
 .tools/
+artifacts/
 .venv/
 logs/
 docker-output/
