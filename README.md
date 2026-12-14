@@ -374,3 +374,71 @@ or proof that a query answers the business question correctly.
 After source changes, rebuild both images: tests run with `pipeline`, while chat
 runs with `assistant`. Local tests are bind-mounted, but scripts are copied at
 image build time. Models, artifacts, passwords, and data stay out of Git.
+
+
+## Reviewed SQL exploration (hybrid mode)
+
+Use predefined tools for common questions, or opt into SQL generation for new
+questions. This explicit mode avoids relying on the small model to select a
+schema tool before writing SQL. Python retrieves the approved schema, sends it
+with the question to local Ollama, and requests a structured SQL proposal.
+No hosted model or external API is involved.
+
+```powershell
+docker compose build pipeline assistant
+docker compose run --rm assistant python -u scripts/local_assistant.py --explore --table staging_orders --preview-only "Which five countries generated the most sales? Show sales in pounds."
+docker compose run --rm assistant python -u scripts/local_assistant.py --explore --table staging_orders "Which five countries generated the most sales? Show sales in pounds."
+```
+
+The preview command only reads schema metadata; it never executes the generated
+analytical query. The interactive command prints the normalized SQL and asks
+`Execute the SQL shown above? Type yes to approve:`. Only `yes` approves; empty
+input, `no`, EOF, or cancellation declines. Keep stdin attached (do not use
+Compose `-T` when you need an interactive prompt). Review the selected columns,
+units, filters, aggregations, and ordering before approving. Approval covers that
+exact displayed query only. A failed execution does not trigger an unreviewed
+replacement query.
+
+The proposal gets at most one corrective attempt if SQL syntax or schema checks
+fail. Unknown or ambiguous columns, unavailable tables, unsupported SQL syntax,
+and writes are rejected before approval. For missing data the model can return
+`sql=null` with a clarification. The model rationale is explicitly unverified.
+The query results are displayed as a table with original column names and values;
+the LLM does not rewrite the returned numbers or currency. An empty result is
+reported as no matching rows, not proof that the activity never happened.
+
+Exploration currently supports one SELECT over one table without table aliases.
+Joins, CTEs, subqueries, arbitrary functions, and casts are not supported in this
+first model-generated version (the lower-level SQL tool supports a wider subset). It is a learning workflow with a restricted database role,
+not an arbitrary-SQL sandbox. Syntactic validity and column existence do not prove
+business correctness; review is still needed. Questions about unavailable data
+can be answered incorrectly by a small model, so inspect the proposed query.
+
+Implementation: `scripts/reviewed_sql.py`; regression tests:
+`tests/test_reviewed_sql.py`. Tests simulate model proposals and approval rather
+than requiring Ollama or silently approving queries against your real data.
+The browser chat interface and cross-question conversation history are future
+steps; these commands are one-question terminal sessions.
+
+
+For the 1.7B model, use `--table staging_orders` for country/product sales,
+`--table daily_sales` for date summaries, `--table customer_analytics` for customer
+history, or `--table customer_predictions` for stored scores. This focuses the
+schema sent to the model and also limits the accepted table in its proposal.
+Without `--table`, all four approved schemas are supplied. The model may still
+produce invalid SQL or an incorrect missing-data explanation; these are reported
+rather than executed as queries. A clarification is a model assessment, not a
+verified statement about the schema.
+
+
+Currency guard: an output named `*_gbp` that references `*_pence` columns must
+convert the complete expression with `/ 100.0` (optionally wrapped in ROUND).
+Other mathematically equivalent forms may be conservatively rejected. This
+catches the observed model mistake of labelling pence as pounds; it is not a
+complete unit-analysis system. The live country-sales preview produced the
+correct aggregate after this check requested one correction. No generated
+analytical query was executed during that preview.
+
+Validation at this milestone: 45 tests pass, covering the existing pipeline,
+scoring, assistant dispatch, SQL review ordering, rejection before approval,
+missing data, empty results, focused schema, and currency conversion.

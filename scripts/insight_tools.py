@@ -92,7 +92,7 @@ def _read(query, parameters=()):
                 f"LIMIT {MAX_ROWS + 1}"
             )
 
-            cursor.execute(bounded_query, parameters)
+            cursor.execute(bounded_query, parameters or None)
             columns = [column.name for column in cursor.description]
             rows = cursor.fetchall()
 
@@ -123,7 +123,10 @@ def validate_analysis_sql(query):
     if len(query) > 10000:
         raise ValueError("SQL is too long")
 
-    statements = sqlglot.parse(query, read="postgres")
+    try:
+        statements = sqlglot.parse(query, read="postgres")
+    except sqlglot.errors.ParseError as error:
+        raise ValueError("SQL could not be parsed") from error
 
     if len(statements) != 1 or not isinstance(
         statements[0], exp.Select

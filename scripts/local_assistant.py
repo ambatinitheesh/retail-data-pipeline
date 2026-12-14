@@ -89,7 +89,7 @@ TOOL_SCHEMAS = {
 }
 
 
-def call_ollama(messages, allow_tools=True):
+def call_ollama(messages, allow_tools=True, response_format=None):
     payload = {
         "model": OLLAMA_MODEL,
         "messages": messages,
@@ -104,6 +104,9 @@ def call_ollama(messages, allow_tools=True):
 
     if allow_tools:
         payload["tools"] = TOOLS
+    if response_format is not None:
+        payload["format"] = response_format
+        payload["options"]["num_predict"] = 600
 
     request = Request(
         f"{OLLAMA_BASE_URL}/api/chat",
@@ -399,9 +402,24 @@ def main():
         nargs="?",
         default="Which prediction snapshots are available?",
     )
+    parser.add_argument("--explore", action="store_true", help="Propose SQL using the database schema, then request approval")
+    parser.add_argument("--preview-only", action="store_true", help="With --explore, show a proposal without executing it")
+    parser.add_argument("--table", choices=["staging_orders", "daily_sales", "customer_analytics", "customer_predictions"],
+                        help="With --explore, focus generation on one approved table")
     args = parser.parse_args()
+    if (args.preview_only or args.table) and not args.explore:
+        parser.error("--preview-only and --table require --explore")
+    if args.explore:
+        from reviewed_sql import PROPOSAL_FORMAT, format_analysis, reviewed_analysis
 
-    answer = answer_question(args.question)
+        def model_call(messages):
+            return call_ollama(messages, allow_tools=False, response_format=PROPOSAL_FORMAT)
+
+        answer = format_analysis(reviewed_analysis(
+            args.question, model_call, preview_only=args.preview_only, table_name=args.table
+        ))
+    else:
+        answer = answer_question(args.question)
     print(f"\nASSISTANT:\n{answer}")
 
 

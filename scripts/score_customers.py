@@ -91,7 +91,7 @@ def validate_predictions(cursor, snapshot_date, run_id, records):
 
     if set(cursor.fetchall()) != set(records):
         raise ValueError("Saved predictions do not match output")
-    
+
 def main(run_id):
     model, report, threshold = load_model(run_id)
 
