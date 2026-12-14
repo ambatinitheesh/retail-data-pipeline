@@ -1,4 +1,4 @@
-"""Run the three pipeline stages in order and stop if any stage fails."""
+"""Run pipeline stages in order and stop if any stage fails."""
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -11,6 +11,7 @@ STEPS = (
     ("Prepare CSV", "prepare_data.py"),
     ("Load raw data into PostgreSQL", "load_postgres.py"),
     ("Transform and validate PostgreSQL", "transform_postgres.py"),
+    ("Build customer analytics", "customer_analytics.py"),
 )
 
 def run_pipeline(project_root=ROOT):

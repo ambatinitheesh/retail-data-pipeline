@@ -2,7 +2,7 @@
 
 A local batch pipeline using Python 3.12, PostgreSQL 17, Psycopg 3, and Docker
 Compose. It ingests real retail invoice lines, validates and transforms them,
-and produces daily sales summaries. GitHub Actions checks changes on pushes
+and produces daily sales and customer summaries. GitHub Actions checks changes on pushes
 and pull requests.
 
 ## Current architecture
@@ -17,8 +17,8 @@ UCI workbook ZIP -> prepare_data.py -> CSV
                             transform_postgres.py
                               /               \
                       staging_orders     rejected_orders
-                            |
-                        daily_sales
+                            |-- daily_sales
+                            |-- customer_analytics.py -> customer_analytics
 ```
 
 The runner executes these stages sequentially and stops on failure. The default
@@ -28,6 +28,8 @@ order and retains all their lines. This is not a random sample.
 For the current dataset and rules, expected results are 224,802 raw lines,
 223,415 accepted lines, 1,387 rejected lines, and 155 daily summaries.
 These counts describe the sample rather than hardcoded validation requirements.
+The fourth stage produces 2,856 identified customer summaries, including 1,495
+repeat customers (52.35%), with a snapshot date of 2011-06-17 for this sample.
 
 ## Setup
 
@@ -104,6 +106,56 @@ Individual stages can also be run for troubleshooting, after building the image.
 docker compose run --rm pipeline python scripts/prepare_data.py
 docker compose run --rm pipeline python scripts/load_postgres.py
 docker compose run --rm pipeline python scripts/transform_postgres.py
+docker compose run --rm pipeline python scripts/customer_analytics.py
+```
+
+## Customer analytics
+
+Each row represents one identified customer. The fourth pipeline stage reads
+accepted lines from `staging_orders`, excludes NULL customer IDs, and groups by
+`customer_id`. The 63,291 accepted lines without customer IDs in this sample
+remain included in overall sales analytics. All metrics describe observed
+purchases in the selected sample and accepted portions of invoices.
+
+| Field | Calculation and meaning |
+| --- | --- |
+| `customer_id` | Source customer identifier and primary key |
+| `snapshot_date` | Latest staging sale date plus one day, shared by all customers |
+| `order_count` | Count of distinct invoice numbers for this customer |
+| `line_item_count` | Number of accepted invoice lines |
+| `units_purchased` | Sum of quantities across those lines |
+| `total_spend_pence` | Sum of quantity multiplied by unit price in pence |
+| `average_order_value_pence` | Total spend divided by distinct invoice count, rounded to two decimal places in pence |
+| `first_purchase_date` | Earliest accepted purchase date observed for the customer |
+| `last_purchase_date` | Latest accepted purchase date observed for the customer |
+| `recency_days` | Snapshot date minus last purchase date |
+| `observed_customer_age_days` | Snapshot date minus first observed purchase date |
+| `is_repeat_customer` | True when the customer has at least two distinct invoices |
+
+For example, two invoices worth 375 and 500 pence give total spending of 875
+pence and an average order value of 437.50 pence. If purchases occurred on
+December 1 and 2 and the snapshot is December 3, recency is one day and observed
+customer age is two days. The age measures the observed history, not the person's
+age or their true lifetime relationship with the retailer.
+
+The snapshot uses the dataset's date range rather than today's date. Repeated
+purchases describe historical behavior and are not a prediction of future orders.
+An invoice with rejected lines contributes only its accepted value.
+
+The SQL performs a full refresh. Python verifies customer coverage, each customer's
+purchase metrics, and the derived dates, average, and repeat flag before committing.
+Staging is locked against writes during this transaction. A failed check restores
+the previously committed customer table. The table holds the latest snapshot only.
+Future ML training will require historical cutoffs that exclude future purchases
+from the input features.
+
+```sql
+SELECT customer_id, order_count,
+       ROUND(total_spend_pence / 100, 2) AS total_spend_gbp,
+       recency_days, is_repeat_customer
+FROM customer_analytics
+ORDER BY total_spend_pence DESC, customer_id
+LIMIT 10;
 ```
 
 ## Storage
@@ -148,6 +200,8 @@ against writes during transformation. Rejected records alone do not fail a run.
 Loading and transformation are separate transactions. If loading succeeds but
 transformation fails, raw data is updated while the previous transformed tables
 remain. Treat the overall run as failed until a corrected rerun succeeds.
+Customer analytics has its own transaction too. If that stage fails, earlier
+stages may already be committed while the previous customer summaries remain.
 
 ## Tests and CI
 
@@ -162,6 +216,9 @@ They remove those schemas afterward. The configured user needs schema-creation
 permission. Tests cover expected values, repeated loads, failed ingestion, and
 rollback after row-count, routing, or daily-summary validation failures. Runner
 tests check process order and stopping after failures.
+Customer tests verify known purchase histories, exclusion of unidentified lines,
+unchanged results on reruns, and restoration after coverage, purchase-metric,
+or derived-metric validation failures. The current suite contains ten tests.
 
 For offline checks with a local Python installation, run
 `python -m unittest discover -s tests -v`. Database tests are skipped unless
@@ -184,6 +241,8 @@ configured.
 | `scripts/load_postgres.py` | Transactional raw loading using PostgreSQL COPY |
 | `scripts/transform_postgres.py` | Run transformations, validate, and commit |
 | `sql/03_transform_postgres.sql` | PostgreSQL parsing, rejection rules, and sales tables |
+| `scripts/customer_analytics.py` | Build customer summaries and validate before committing |
+| `sql/04_customer_analytics.sql` | Customer table definition and aggregation |
 | `tests/test_postgres.py` | PostgreSQL integration and rollback tests |
 | `tests/test_runner.py` | Runner ordering and failure tests |
 | `requirements.txt` | Python dependencies installed during image build |

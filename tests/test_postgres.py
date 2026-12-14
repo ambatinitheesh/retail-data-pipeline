@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
-
+from decimal import Decimal
 from test_pipeline import ROOT, module
 
 
@@ -22,6 +22,7 @@ class PostgresTests(unittest.TestCase):
         self.sql = sql
         self.loader = module("load_postgres")
         self.transformer = module("transform_postgres")
+        self.analytics = module("customer_analytics")
         self.real_connect = psycopg.connect
 
         self.schema = "test_" + uuid4().hex
@@ -208,6 +209,134 @@ class PostgresTests(unittest.TestCase):
                         self.transform()
 
                 self.assertEqual(self.snapshot(), before)
+
+    def build_customer_analytics(self):
+        with patch.object(
+            self.psycopg,
+            "connect",
+            side_effect=self.connect_to_test_schema,
+        ):
+            self.analytics.main()
+
+    def prepare_customer_fixture(self):
+        # Add another purchase for customer 42 and a new customer 77.
+        extra_rows = [
+            [6, "200", "E", "Gift", "1",
+             "2010-12-02 10:00:00", "5.00", "42", "UK"],
+
+            [7, "201", "F", "Gift", "2",
+             "2010-12-02 11:00:00", "3.00", "77", "UK"],
+        ]
+
+        self.write_csv(self.rows + extra_rows)
+        self.load()
+        self.transform()
+
+    def customer_snapshot(self):
+        return self.query("""
+            SELECT *
+            FROM customer_analytics
+            ORDER BY customer_id
+        """)
+
+    def test_customer_analytics_values_and_rerun(self):
+        self.prepare_customer_fixture()
+
+        previous = None
+
+        for _ in range(2):
+            self.build_customer_analytics()
+
+            actual = self.query("""
+                SELECT
+                    customer_id,
+                    snapshot_date::TEXT,
+                    order_count,
+                    line_item_count,
+                    units_purchased,
+                    total_spend_pence,
+                    average_order_value_pence,
+                    first_purchase_date::TEXT,
+                    last_purchase_date::TEXT,
+                    recency_days,
+                    observed_customer_age_days,
+                    is_repeat_customer
+                FROM customer_analytics
+                ORDER BY customer_id
+            """)
+
+            self.assertEqual(
+                actual,
+                [
+                    (
+                        "42", "2010-12-03",
+                        2, 2, 4, 875, Decimal("437.50"),
+                        "2010-12-01", "2010-12-02",
+                        1, 2, True,
+                    ),
+                    (
+                        "77", "2010-12-03",
+                        1, 1, 2, 600, Decimal("600.00"),
+                        "2010-12-02", "2010-12-02",
+                        1, 1, False,
+                    ),
+                ],
+            )
+
+            current = self.customer_snapshot()
+
+            if previous is not None:
+                self.assertEqual(current, previous)
+
+            previous = current
+
+    def test_customer_validation_failure_restores_previous_table(self):
+        self.prepare_customer_fixture()
+        self.build_customer_analytics()
+
+        before = self.customer_snapshot()
+        real_validate = self.analytics.validate
+
+        cases = [
+            (
+                "DELETE FROM customer_analytics "
+                "WHERE customer_id = '77'",
+                "Customer coverage failed",
+            ),
+            (
+                "UPDATE customer_analytics "
+                "SET total_spend_pence = total_spend_pence + 1 "
+                "WHERE customer_id = '42'",
+                "Customer purchase metrics failed",
+            ),
+            (
+                "UPDATE customer_analytics "
+                "SET recency_days = recency_days + 1 "
+                "WHERE customer_id = '42'",
+                "Derived customer metrics failed",
+            ),
+        ]
+
+        for statement, expected_error in cases:
+            with self.subTest(statement=statement):
+                def corrupt_then_validate(cursor):
+                    cursor.execute(statement)
+                    return real_validate(cursor)
+
+                with patch.object(
+                    self.analytics,
+                    "validate",
+                    side_effect=corrupt_then_validate,
+                ):
+                    with self.assertRaisesRegex(
+                        ValueError, expected_error
+                    ):
+                        self.build_customer_analytics()
+
+                self.assertEqual(
+                    self.customer_snapshot(),
+                    before,
+                )
 
 
 if __name__ == "__main__":

@@ -33,12 +33,15 @@ class RunnerTests(unittest.TestCase):
     def test_success_runs_all_steps_in_order(self):
         status, executed, log = self.run_fixture()
         self.assertEqual(status, 0)
-        self.assertEqual(executed, ["1", "2", "3"])
+        self.assertEqual(
+            executed,
+            [str(i) for i in range(1, len(runner.STEPS) + 1)],
+        )
         self.assertIn("SUCCESS", log)
-        self.assertIn("step 3 output", log)
+        self.assertIn(f"step {len(runner.STEPS)} output", log)
 
     def test_failure_stops_dependent_steps(self):
-        for step in (1, 2, 3):
+        for step in range(1, len(runner.STEPS) + 1):
             with self.subTest(step=step):
                 status, executed, log = self.run_fixture(failing_step=step)
                 self.assertEqual(status, 1)
