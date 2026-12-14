@@ -8,7 +8,11 @@ from uuid import uuid4
 from decimal import Decimal
 from test_pipeline import ROOT, module
 from datetime import date
-
+import json
+import sys
+import numpy as np
+import sklearn
+from unittest.mock import Mock
 
 @unittest.skipUnless(
     os.getenv("RUN_POSTGRES_TESTS") == "1",
@@ -24,6 +28,11 @@ class PostgresTests(unittest.TestCase):
         self.loader = module("load_postgres")
         self.transformer = module("transform_postgres")
         self.analytics = module("customer_analytics")
+        with patch.dict(
+            sys.modules,
+            {"customer_analytics": self.analytics},
+        ):
+            self.scorer = module("score_customers")
         self.training = module("customer_training")
         self.real_connect = psycopg.connect
 
@@ -483,6 +492,186 @@ class PostgresTests(unittest.TestCase):
                         self.build_customer_training()
 
                 self.assertEqual(self.training_snapshot(), before)
+
+    def prepare_scoring_fixture(self):
+        # Existing fixture creates customers 42 and 77.
+        # Its analytics snapshot is December 3, 2010.
+        self.prepare_customer_fixture()
+        self.build_customer_analytics()
+
+        self.scoring_run_id = "test_scoring_run"
+
+        # Fixed probabilities make the expected results predictable.
+        self.scoring_model = Mock()
+        self.scoring_model.predict_proba.return_value = np.array([
+            [0.20, 0.80],  # Customer 42: predicts purchase.
+            [0.75, 0.25],  # Customer 77: predicts no purchase.
+        ])
+
+        self.scoring_report = {
+            "evaluation_snapshot": "2010-11-01",
+        }
+
+    def run_scoring(self):
+        with patch.object(
+            self.scorer,
+            "load_model",
+            return_value=(
+                self.scoring_model,
+                self.scoring_report,
+                0.50,
+            ),
+        ):
+            with patch.object(
+                self.psycopg,
+                "connect",
+                side_effect=self.connect_to_test_schema,
+            ):
+                self.scorer.main(self.scoring_run_id)
+
+    def prediction_snapshot(self):
+        # Exclude scored_at: a successful rerun updates that timestamp.
+        return self.query("""
+            SELECT
+                customer_id,
+                snapshot_date,
+                model_run_id,
+                purchase_probability,
+                threshold,
+                predicted_purchase
+            FROM customer_predictions
+            ORDER BY snapshot_date, model_run_id, customer_id
+        """)
+
+    def test_scoring_values_and_rerun(self):
+        self.prepare_scoring_fixture()
+
+        expected = [
+            (
+                "42",
+                date(2010, 12, 3),
+                self.scoring_run_id,
+                0.80,
+                0.50,
+                True,
+            ),
+            (
+                "77",
+                date(2010, 12, 3),
+                self.scoring_run_id,
+                0.25,
+                0.50,
+                False,
+            ),
+        ]
+
+        for _ in range(2):
+            self.run_scoring()
+
+            # Exact rows prove coverage, values, and no duplicates.
+            self.assertEqual(
+                self.prediction_snapshot(),
+                expected,
+            )
+
+            # Check the actual feature matrix sent to the model.
+            actual_features = (
+                self.scoring_model.predict_proba.call_args.args[0]
+            )
+
+            np.testing.assert_allclose(
+                actual_features,
+                [
+                    [2, 875, 1, 2],  # Customer 42.
+                    [1, 600, 1, 1],  # Customer 77.
+                ],
+            )
+
+    def test_scoring_rejects_wrong_feature_order(self):
+        run_id = "wrong_feature_order"
+        artifact_dir = Path(self.directory.name) / "artifacts"
+        run_dir = artifact_dir / run_id
+        run_dir.mkdir(parents=True)
+
+        report = {
+            "run_id": run_id,
+            "features": list(reversed(self.scorer.FEATURES)),
+            "target": "purchased_next_30_days",
+            "threshold": 0.50,
+            "versions": {
+                "scikit_learn": sklearn.__version__,
+            },
+        }
+
+        (run_dir / "customer_purchase_report.json").write_text(
+            json.dumps(report),
+            encoding="utf-8",
+        )
+
+        with patch.object(
+            self.scorer, "ARTIFACT_DIR", artifact_dir
+        ):
+            with patch.object(
+                self.scorer.joblib, "load"
+            ) as load_file:
+                with self.assertRaisesRegex(
+                    ValueError,
+                    "Model feature names or order do not match",
+                ):
+                    self.scorer.load_model(run_id)
+
+                # Reject the metadata before loading a model file.
+                load_file.assert_not_called()
+
+    def test_failed_scoring_validation_restores_predictions(self):
+        self.prepare_scoring_fixture()
+        self.run_scoring()
+
+        # Include scored_at here: rollback must preserve everything.
+        before = self.query("""
+            SELECT *
+            FROM customer_predictions
+            ORDER BY snapshot_date, model_run_id, customer_id
+        """)
+
+        real_validate = self.scorer.validate_predictions
+
+        def corrupt_then_validate(
+            cursor, snapshot_date, run_id, records
+        ):
+            # Delete a freshly inserted prediction.
+            cursor.execute(
+                """
+                DELETE FROM customer_predictions
+                WHERE snapshot_date = %s
+                  AND model_run_id = %s
+                  AND customer_id = %s;
+                """,
+                (snapshot_date, run_id, "77"),
+            )
+
+            return real_validate(
+                cursor, snapshot_date, run_id, records
+            )
+
+        with patch.object(
+            self.scorer,
+            "validate_predictions",
+            side_effect=corrupt_then_validate,
+        ):
+            with self.assertRaisesRegex(
+                ValueError,
+                "Saved predictions do not match output",
+            ):
+                self.run_scoring()
+
+        after = self.query("""
+            SELECT *
+            FROM customer_predictions
+            ORDER BY snapshot_date, model_run_id, customer_id
+        """)
+
+        self.assertEqual(after, before)
 
 if __name__ == "__main__":
     unittest.main()

@@ -218,9 +218,10 @@ rollback after row-count, routing, or daily-summary validation failures. Runner
 tests check process order and stopping after failures.
 Customer tests verify known purchase histories, exclusion of unidentified lines,
 unchanged results on reruns, and restoration after coverage, purchase-metric,
-or derived-metric validation failures. The current suite contains ten tests.
+or derived-metric validation failures. ML and assistant tests also cover historical
+label windows, model persistence, scoring rollback, tool validation, and factual formatting.
 
-For offline checks with a local Python installation, run
+For offline checks, first install `requirements.txt` in your Python environment, then run
 `python -m unittest discover -s tests -v`. Database tests are skipped unless
 `RUN_POSTGRES_TESTS=1`. The project-local bootstrap interpreter, when present, can
 run offline checks through `.tools/python/python.exe`.
@@ -289,3 +290,87 @@ under Creative Commons Attribution 4.0 International (CC BY 4.0). Our derived CS
 selects invoices, converts Excel dates to ISO timestamp strings, and adds
 `SourceRow`. It preserves source values and duplicate line items. Validation and
 cleaning occur in the subsequent database transformations.
+
+
+## Historical ML snapshots and saved models
+
+These commands are separate from the four-stage data refresh:
+
+```powershell
+docker compose build pipeline assistant
+docker compose run --rm pipeline python scripts/customer_training.py --snapshot-date 2011-04-01
+docker compose run --rm pipeline python scripts/customer_training.py --snapshot-date 2011-05-01
+docker compose run --rm pipeline python scripts/train_customer_model.py
+```
+
+Features use purchases strictly before the snapshot. Labels cover the following
+30 days, starting on the snapshot date. April has 2,134 eligible customers and
+556 positive labels; May has 2,434 and 752. May is development evaluation data,
+not an untouched final test. The source is a selected invoice sample, so an
+unobserved purchase is not proof a customer stopped buying.
+
+Each training run writes a fitted scaler/classifier and JSON evaluation report
+under `artifacts/<run-id>/`. This directory is mounted into Docker and ignored
+by Git. Use the actual run ID printed by training:
+
+```powershell
+docker compose run --rm pipeline python scripts/score_customers.py --model-run-id YOUR_RUN_ID
+```
+
+Scoring replaces only the matching date/model combination transactionally.
+For the recorded run `20261214T100700Z_b06e224e`, June 17 has 2,856 scored
+customers, 535 above the 0.50 threshold, and a sum of probabilities of 947.13.
+These are different quantities. June outcomes are unavailable for evaluation.
+Load only model files you trust, using the matching dependency versions.
+
+## Local assistant and database tools
+
+Install Ollama on Windows and download `qwen3:1.7b`. Ollama runs on the host;
+the assistant container reaches it at `http://host.docker.internal:11434`.
+No hosted model API or API key is used. The small CPU model can make mistakes;
+query validation and direct formatting protect supported paths, not arbitrary
+natural-language correctness. The model uses a 4,096-token context window.
+
+For a new database, connect as the owner and create the assistant role once:
+
+```sql
+CREATE ROLE retail_assistant LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
+    NOREPLICATION NOBYPASSRLS;
+GRANT CONNECT ON DATABASE retail TO retail_assistant;
+GRANT USAGE ON SCHEMA public TO retail_assistant;
+GRANT SELECT ON public.customer_predictions, public.customer_analytics,
+    public.daily_sales, public.staging_orders TO retail_assistant;
+ALTER ROLE retail_assistant SET default_transaction_read_only = on;
+ALTER ROLE retail_assistant SET statement_timeout = '5s';
+ALTER ROLE retail_assistant SET lock_timeout = '2s';
+```
+
+Set its password with `\password retail_assistant` in psql, and add the same
+password as `ASSISTANT_DB_PASSWORD` in your ignored `.env`. Do not recreate an
+existing role. Tables must exist before grants; grants must be reapplied if
+tables are dropped and recreated. The pipeline keeps its own owner credentials.
+
+```powershell
+docker compose run --rm assistant python scripts/insight_tools.py snapshots
+docker compose run --rm assistant python scripts/insight_tools.py schema
+docker compose run --rm assistant python -u scripts/local_assistant.py "How many customers are predicted to buy in the latest prediction snapshot?"
+docker compose run --rm assistant python -u scripts/local_assistant.py "Show the top five customers for the latest prediction snapshot."
+```
+
+The narrow latest-buyer-count question uses a direct Python workflow. Other
+questions use a bounded loop (six model rounds, eight tool calls). Prediction
+identifiers are checked against database records. Explicit latest requests
+resolve the greatest snapshot date, rejecting ambiguous model runs. Invalid
+arguments do not execute. Counts and currency for supported summaries are
+formatted by Python. The terminal shows tool requests and source results.
+Each invocation starts a new conversation; there is no browser interface yet.
+
+The SQL analysis tool accepts a limited SELECT vocabulary over four approved
+tables. It rejects writes, arbitrary functions, CTEs, casts, and other unsupported
+syntax. Reads use a restricted role, a five-second statement timeout, a two-second
+lock timeout, and a 100-row output cap. Parsing is not a complete security sandbox
+or proof that a query answers the business question correctly.
+
+After source changes, rebuild both images: tests run with `pipeline`, while chat
+runs with `assistant`. Local tests are bind-mounted, but scripts are copied at
+image build time. Models, artifacts, passwords, and data stay out of Git.
