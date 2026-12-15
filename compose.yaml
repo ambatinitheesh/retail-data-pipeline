@@ -37,5 +37,22 @@ services:
       PGPASSWORD: ${ASSISTANT_DB_PASSWORD}
       OLLAMA_BASE_URL: http://host.docker.internal:11434
       OLLAMA_MODEL: qwen3:1.7b
+  web:
+    build: .
+    command: ["python", "-u", "scripts/chat_server.py"]
+    ports:
+      - "127.0.0.1:8501:8501"
+    volumes:
+      - ./artifacts:/app/artifacts
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: ${POSTGRES_DB}
+      PGUSER: retail_assistant
+      PGPASSWORD: ${ASSISTANT_DB_PASSWORD}
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      OLLAMA_MODEL: qwen3:1.7b
+      CHAT_BIND: "0.0.0.0"
+      CHAT_DB_PATH: /app/artifacts/chats.sqlite
 volumes:
   postgres_data:

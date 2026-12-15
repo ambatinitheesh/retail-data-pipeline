@@ -6,3 +6,7 @@
 **/__pycache__/
 **/*.pyc
 !requirements.txt
+!web/
+!web/*.html
+!web/*.css
+!web/*.js

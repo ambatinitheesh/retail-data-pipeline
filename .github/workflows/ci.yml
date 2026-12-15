@@ -10,6 +10,7 @@ jobs:
       POSTGRES_USER: retail_user
       POSTGRES_PASSWORD: ci_test_password
       POSTGRES_DB: retail
+      ASSISTANT_DB_PASSWORD: ci_test_assistant_password
 
     steps:
       - uses: actions/checkout@v4

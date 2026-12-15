@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Retail Notebook · Local analytics</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<aside class="sidebar" id="sidebar">
+  <a class="brand" href="/" aria-label="Retail Notebook home"><span class="brandmark">rn<span>•</span></span><span>retail<span class="brandlight">notebook</span></span></a>
+  <div class="workspace-label">YOUR LOCAL WORKSPACE</div>
+  <button id="new-chat" class="new-chat"><span>＋</span> New conversation <span class="key">N</span></button>
+  <label class="search"><span>⌕</span><input id="search" type="search" placeholder="Find a conversation" aria-label="Find a conversation"></label>
+  <div class="section-label">CONVERSATIONS <span id="chat-count">0</span></div>
+  <nav id="chat-list" aria-label="Saved conversations"></nav>
+  <div class="sidebar-bottom"><div class="local-icon">◈</div><div><strong>Made to run locally</strong><small>Your chats stay on this device.</small></div></div>
+</aside>
+<main>
+  <header><div class="header-left"><button id="menu" class="icon-button mobile" aria-label="Toggle sidebar">☰</button><span class="breadcrumb">Workspace</span><span class="slash">/</span><span id="chat-title">New conversation</span></div><div class="header-actions"><span class="local-pill"><i></i> Local only</span><button id="chat-options" class="icon-button" aria-label="Conversation options" title="Conversation options">•••</button></div></header>
+  <div id="options" class="options hidden"><button id="rename">Rename conversation</button><button id="export">Export conversation</button><button id="delete" class="danger">Delete conversation</button></div>
+  <div id="scroll-area">
+    <section class="welcome" id="welcome">
+      <div class="eyebrow"><span class="tiny-mark">✦</span> FROM PIPELINE TO PERSPECTIVE</div>
+      <h1>Your data.<br><span>A conversation away.</span></h1>
+      <p class="intro">Explore retail sales, understand your customers, and turn<br class="desktop"> model predictions into answers you can check.</p>
+      <div class="data-badges"><span><i class="dot green"></i> PostgreSQL connected</span><span>◈ On-device AI</span><span>↗ Query-backed insights</span></div>
+      <div class="suggestion-label">A GOOD PLACE TO START <span>↙</span></div>
+      <div class="suggestions">
+        <button data-action="summary" data-question="How many customers are predicted to buy in the latest prediction snapshot?"><span class="card-icon">◎</span><strong>Understand purchase predictions</strong><span>See who's likely to buy, and what the numbers mean.</span><b>↗</b></button>
+        <button data-action="top" data-question="Show the top five customers for the latest prediction snapshot."><span class="card-icon">♧</span><strong>Meet your top customers</strong><span>Explore the five highest purchase probabilities.</span><b>↗</b></button>
+        <button data-action="sales" data-question="Show daily sales for the latest seven days in the dataset."><span class="card-icon">▥</span><strong>Take a look at recent sales</strong><span>A daily view of orders, units, and revenue.</span><b>↗</b></button>
+        <button data-action="explore" data-question="Which five countries generated the most sales? Show sales in pounds."><span class="card-icon">⌘</span><strong>Ask a different data question</strong><span>Generate SQL, review it, then explore the results.</span><b>↗</b></button>
+      </div>
+      <div class="dataset-note"><span>DATASET</span> UCI Online Retail <span class="note-dot">·</span> Historical sample <span class="note-dot">·</span> Predictions ≠ guarantees</div>
+    </section>
+    <section id="messages" class="messages hidden" aria-label="Conversation" aria-live="polite"></section>
+  </div>
+  <div class="composer-wrap">
+    <div id="error-banner" class="error-banner hidden" role="alert"></div>
+    <form id="composer" class="composer">
+      <label class="sr-only" for="question">Ask a question about your retail data</label>
+      <textarea id="question" rows="1" maxlength="3000" placeholder="Ask a question about your retail data…"></textarea>
+      <div class="composer-bottom"><div class="controls"><select id="mode" aria-label="Answer mode"><option value="insights">✦ Insights</option><option value="explore">⌘ Explore with SQL</option></select><select id="table" class="hidden" aria-label="Table to explore"><option value="staging_orders">Order lines</option><option value="daily_sales">Daily sales</option><option value="customer_analytics">Customer history</option><option value="customer_predictions">Predictions</option></select><span id="mode-hint">Grounded in your database</span></div><button id="send" type="submit" aria-label="Send message">↑</button></div>
+    </form>
+    <div class="composer-caption"><span id="status"><i class="dot"></i> Checking local services…</span><span>Local models can make mistakes. Check the source results.</span></div>
+  </div>
+</main>
+<script src="/app.js" defer></script>
+</body></html>

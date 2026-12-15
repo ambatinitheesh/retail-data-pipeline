@@ -1,54 +1,46 @@
 # Learning path and system design
 
-Current flow:
+The first project now covers ingestion, analytics, ML, and a local browser assistant.
+Reproduce the README before adding more services.
 
-```text
-UCI workbook ZIP -> Python extraction -> CSV -> Python loader -> SQLite -> SQL
-```
+| Completed lesson | Design question |
+| --- | --- |
+| Extraction and source-row identifiers | Can we trace every record? |
+| Staging, rejects, and sales summaries | Where did every raw row go? |
+| PostgreSQL transactions and Docker volumes | What survives a failure or restart? |
+| Runner and GitHub Actions | Which failures stop dependent work? |
+| Customer snapshots and model evaluation | What was known at prediction time? |
+| Model artifacts and scoring | Which model produced a score? |
+| Read-only tools and reviewed SQL | What evidence supports the answer? |
+| Persistent chats | What state belongs on the server? |
 
-We add one architectural concern at a time. System design begins with assumptions,
-failure behavior, and measurable limits, not a large number of services.
+## Failure drills
 
-| Stage | Build | Design question |
-| --- | --- | --- |
-| 1: current | Raw extraction, local SQL, Git | What is one record? Can we trace it and safely rerun? |
-| 2 | Typed staging, reject records, sales summaries | Which rules define valid sales? How do we reconcile counts? |
-| 3 | Full Python environment, PostgreSQL and Docker | How do data survive container replacement? |
-| 4 | SQL models with dbt | How do dependencies and quality checks work? |
-| 5 | Airflow batch scheduling | What should retry, and how do we backfill a missed day? |
-| 6 | Kafka producer and consumer | How do offsets, duplicates, and consumer lag affect recovery? |
-| 7 | Spark batch and streaming, larger generated data | Where is the bottleneck? What changes when work is partitioned? |
-| 8 | Dashboard, then repeat-purchase model | How do we define metrics and avoid future-data leakage? |
-| 9 | Read-only analytics agent | Which tools may it call, and how do we evaluate its answers? |
-| 10 | AWS version | How do storage, compute, permissions, cost, and recovery change? |
+- Re-run ingestion and transformation: results should remain consistent.
+- Study rollback tests with malformed input and failed validation.
+- Stop Ollama and ask a typed question: no invented database answer should appear.
+- Decline a SQL proposal: the analytical query must not run.
+- Restart the web container: chats remain and interrupted work is marked for retry.
+- Compare scored customers with predicted buyers and inspect currency units.
 
-On 8 GB RAM, run only the services required for the current lesson. Do not start
-Kafka, Spark, Airflow, PostgreSQL, and an ML environment together. Measure resource
-use before increasing input sizes. The initial full workbook is modest enough to
-process locally; this is not a distributed-scale demonstration yet.
+Transactions prevent partial publication within a stage. The full pipeline is
+not one transaction, and concurrent refreshes are unsupported. Full refreshes
+become expensive as data grows. This is not a highly available distributed system.
 
-## Failure drills for the current stage
+## Next projects
 
-- Load the same CSV twice: row counts should stay unchanged.
-- Try a malformed CSV in a temporary test folder: the previous table should survive.
-- Request more invoices than exist: the previous CSV should survive.
-- Delete only the generated database after closing its connections, then rebuild it
-  from the raw CSV. Never delete the source archive as part of a recovery exercise.
+1. Incremental ingestion: batches, retry handling, and duplicate prevention.
+2. dbt: SQL dependencies, documentation, and data tests.
+3. Airflow: schedules, retries, and backfills.
+4. Kafka: producer/consumer exercise, lag, replay, and offsets.
+5. Spark: larger workloads that justify partitioning.
+6. AWS: a small batch workflow with IAM, budgets, logs, and recovery.
 
-The CSV is replaced atomically after successful extraction. The SQLite table is
-replaced within one transaction. These protect against partial data publication;
-they are not high availability. The manifest is a separate write, and concurrent
-pipeline runs are not supported at this stage. A full refresh is simple but becomes
-expensive at scale; incremental loading is a later lesson.
+On 8 GB RAM, run only the services needed for the lesson. Measure CPU, RAM, query
+duration, and input size before choosing a larger architecture. Check cloud costs
+when beginning the AWS project.
 
-## Later AWS direction
-
-Start with S3 for raw and processed files, then consider Glue/Athena for a small
-analytics exercise. Learn IAM, budgets, logs, and infrastructure as code alongside
-the migration. Evaluate managed orchestration and streaming only after understanding
-the local equivalents and checking current service costs. Cloud resources will not
-be created during the local stages.
-
-GitHub Actions initially runs local logic tests without downloading the dataset.
-Later CI can test SQL models and build a Docker image. CD starts only after we have
-a concrete deployment environment, credentials, and rollback plan.
+For ML, reserve a later untouched evaluation window and examine calibration and
+precision/recall tradeoffs. For the assistant, create a fixed question-and-expected-
+result set before expanding its tools. CI is present; CD needs a deployment target
+and a rollback plan.

@@ -303,7 +303,7 @@ def render_verified_result(tool_message):
     return "\n".join(lines)
 
 
-def latest_buyer_summary():
+def latest_buyer_summary(on_tool=None):
     """A known business question does not require model-chosen identifiers."""
     runs = TOOL_FUNCTIONS["list_prediction_runs"]()
     if not runs["rows"]:
@@ -322,10 +322,12 @@ def latest_buyer_summary():
     }})
     if not success:
         raise RuntimeError("Could not retrieve the latest prediction summary")
+    if on_tool:
+        on_tool(message)
     return render_verified_result(message)
 
 
-def answer_question(question):
+def answer_question(question, history=None, on_tool=None):
     # Only bind latest for an explicit request, never for a dated request.
     resolve_latest = bool(re.search(r"\b(latest|most recent)\b", question, re.I))
     if re.search(r"\b\d{4}-\d{2}-\d{2}\b", question):
@@ -334,11 +336,14 @@ def answer_question(question):
     if resolve_latest and re.search(
         r"\bhow many customers (?:are )?predicted to buy\b", question, re.I
     ):
-        return latest_buyer_summary()
+        return latest_buyer_summary(on_tool=on_tool)
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": question},
     ]
+    for previous in (history or [])[-4:]:
+        if previous.get("role") in {"user", "assistant"}:
+            messages.append({"role": previous["role"], "content": previous["content"][:800]})
+    messages.append({"role": "user", "content": question})
     tool_count = 0
     successful_tools = 0
     unresolved_error = False
@@ -391,6 +396,8 @@ def answer_question(question):
             successful_tools += int(success)
             if success:
                 verified_results.append(tool_message)
+                if on_tool:
+                    on_tool(tool_message)
             unresolved_error = not success
     raise RuntimeError("Model-round limit reached before a final answer. Try a simpler question.")
 
