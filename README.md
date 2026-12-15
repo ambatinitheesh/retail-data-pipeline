@@ -160,7 +160,7 @@ Open **[http://localhost:8501](http://localhost:8501)**.
 
 - **Insights:** use the summary, top-customer, and recent-sales cards for deterministic
   database answers. Typed questions use the local model to select tools. Expand
-  source details to inspect queries and returned values.
+  source details to inspect the returned database values.
 - **Explore SQL:** choose a table, ask a question, review the proposed query, then
   choose **Approve & run** or **Decline**. Only the exact stored and validated SQL
   executes after approval. Results appear directly as a table.
